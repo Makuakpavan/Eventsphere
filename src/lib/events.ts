@@ -1,12 +1,24 @@
 import type { EventSummary } from "@/types/event";
 
+
+//old code
+// export const eventCategories = [
+//   { name: "Music", emoji: "🎵", color: "bg-pink-100" },
+//   { name: "Technology", emoji: "💡", color: "bg-violet-100" },
+//   { name: "Business", emoji: "🚀", color: "bg-orange-100" },
+//   { name: "Arts", emoji: "🎨", color: "bg-yellow-100" },
+//   { name: "Food", emoji: "🍜", color: "bg-lime-100" },
+//   { name: "Wellness", emoji: "🧘", color: "bg-sky-100" }
+// ] as const;
+
+
 export const eventCategories = [
   { name: "Music", emoji: "🎵", color: "bg-pink-100" },
   { name: "Technology", emoji: "💡", color: "bg-violet-100" },
   { name: "Business", emoji: "🚀", color: "bg-orange-100" },
   { name: "Arts", emoji: "🎨", color: "bg-yellow-100" },
   { name: "Food", emoji: "🍜", color: "bg-lime-100" },
-  { name: "Wellness", emoji: "🧘", color: "bg-sky-100" }
+  { name: "Wellness", emoji: "🧘", color: "bg-sky-100" },
 ] as const;
 
 export const featuredEvents: EventSummary[] = [
