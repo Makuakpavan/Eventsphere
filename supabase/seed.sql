@@ -1,3 +1,4 @@
+-- am yet to add this to my sql editor
 -- EventSphere demo catalogue rows.
 -- Run after schema.sql. These are sample listings for development only.
 

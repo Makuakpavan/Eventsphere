@@ -30,12 +30,17 @@ export function PwaRegister() {
 
   useEffect(() => {
     const updateOnlineStatus = () => setIsOffline(!navigator.onLine);
-    updateOnlineStatus();
-    window.addEventListener("online", updateOnlineStatus);
-    window.addEventListener("offline", updateOnlineStatus);
     const standalone = window.matchMedia("(display-mode: standalone)").matches ||
       Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
-    setIsInstalled(standalone);
+    const supported = process.env.NODE_ENV === "production" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+    const initialise = () => {
+      updateOnlineStatus();
+      setIsInstalled(standalone);
+      setPushSupported(supported && Boolean(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY));
+    };
+    const frame = window.requestAnimationFrame(initialise);
+    window.addEventListener("online", updateOnlineStatus);
+    window.addEventListener("offline", updateOnlineStatus);
     const onBeforeInstall = (event: Event) => {
       event.preventDefault();
       setInstallPrompt(event as InstallPromptEvent);
@@ -49,9 +54,6 @@ export function PwaRegister() {
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
     window.addEventListener("appinstalled", onInstalled);
     standaloneQuery.addEventListener("change", onDisplayModeChange);
-
-    const supported = process.env.NODE_ENV === "production" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-    setPushSupported(supported && Boolean(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY));
     if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
       navigator.serviceWorker.register("/sw.js").then(async (registration) => {
         if (registration.waiting) setUpdateReady(true);
@@ -65,6 +67,7 @@ export function PwaRegister() {
       }).catch((error) => console.error("EventSphere service worker registration failed:", error));
     }
     return () => {
+      window.cancelAnimationFrame(frame);
       window.removeEventListener("online", updateOnlineStatus);
       window.removeEventListener("offline", updateOnlineStatus);
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);

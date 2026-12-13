@@ -99,7 +99,8 @@ export async function updateEventAction(formData: FormData) {
   let payload;
   try { payload = parseEvent(formData); }
   catch (error) { redirect(`/organizer/events/${id}/edit?error=${encodeURIComponent(error instanceof Error ? error.message : "Invalid event details")}`); }
-  const { slug: _newSlug, ...updatePayload } = payload;
+  const updatePayload = { ...payload };
+  Reflect.deleteProperty(updatePayload, "slug");
   let updateQuery = supabase.from("events").update(updatePayload).eq("id", id);
   if (!isAdmin) updateQuery = updateQuery.eq("organizer_id", user.id);
   const { error } = await updateQuery;
@@ -115,6 +116,21 @@ export async function deleteEventAction(formData: FormData) {
   const { error } = await query;
   if (error) redirect(`/organizer/dashboard?error=${encodeURIComponent(error.message)}`);
   redirect("/organizer/dashboard?deleted=1");
+}
+
+export async function setEventStatusAction(formData: FormData) {
+  const { supabase } = await organizerClient();
+  const id = value(formData, "id");
+  const status = value(formData, "status");
+  if (!/^[0-9a-f-]{36}$/i.test(id) || !["draft", "published", "cancelled"].includes(status)) {
+    redirect("/organizer/dashboard?error=Invalid+event+status");
+  }
+  const { error } = await supabase.rpc("set_event_status", {
+    p_event_id: id,
+    p_status: status
+  });
+  if (error) redirect(`/organizer/dashboard?error=${encodeURIComponent(error.message)}`);
+  redirect("/organizer/dashboard?updated=1");
 }
 
 export async function moderateEventAction(formData: FormData) {

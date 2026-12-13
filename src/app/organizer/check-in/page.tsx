@@ -3,11 +3,19 @@ import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { ButtonLoader } from "@/components/ui/button-loader";
 
+type CheckInResult = {
+  ticket_code: string;
+  ticket_type_name: string;
+  event_title: string;
+  status: string;
+  checked_in_at: string | null;
+};
+
 export default function CheckInPage() {
-  const [token,setToken]=useState(""); const [result,setResult]=useState<any>(null); const [error,setError]=useState(""); const [busy,setBusy]=useState(false);
+  const [token,setToken]=useState(""); const [result,setResult]=useState<CheckInResult|null>(null); const [error,setError]=useState(""); const [busy,setBusy]=useState(false);
   async function submit(e:React.FormEvent){e.preventDefault();if(busy)return;setBusy(true);setError("");setResult(null);
     try {const supabase=createClient(); const {data,error}=await supabase.rpc("check_in_ticket",{p_qr_token:token.trim()});
-      if(error)setError(error.message);else setResult(data?.[0]??null);
+      if(error)setError(error.message);else setResult((data?.[0] as CheckInResult | undefined)??null);
     } catch (requestError) {setError(requestError instanceof Error?requestError.message:"Unable to check in this ticket.");}
     finally {setBusy(false);}
   }

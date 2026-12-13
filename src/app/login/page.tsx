@@ -1,3 +1,18 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { AuthForm } from "@/components/auth/auth-form";
-export default function LoginPage() { return <Suspense><AuthForm mode="login"/></Suspense>; }
+import { createClient } from "@/lib/supabase/server";
+
+export default async function LoginPage() {
+  const supabase = await createClient();
+  const {
+    data: { user }
+  } = await supabase.auth.getUser();
+  if (user) redirect("/auth/complete");
+
+  return (
+    <Suspense>
+      <AuthForm mode="login" />
+    </Suspense>
+  );
+}

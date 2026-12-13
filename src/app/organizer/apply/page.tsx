@@ -124,7 +124,7 @@ export default async function OrganizerApplicationPage({
             className="mx-auto text-green-600"
           />
           <h1 className="mt-5 text-2xl font-black text-[#211832]">
-            You're an approved organizer!
+            You&apos;re an approved organizer!
           </h1>
           <p className="mt-3 text-sm text-[#777180]">
             Your account has organizer access.

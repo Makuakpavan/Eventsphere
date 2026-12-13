@@ -3,6 +3,13 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
+type AuditRow = {
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  created_at: string;
+};
+
 export default async function AdminPage() {
   const supabase = await createClient();
   const {
@@ -87,7 +94,7 @@ export default async function AdminPage() {
           <h2 className="font-black">Recent admin activity</h2>
           {recent?.length ? (
             <div className="mt-4 divide-y divide-[#f0edf3]">
-              {recent.map((row: any, i) => (
+              {(recent as AuditRow[]).map((row, i) => (
                 <div
                   key={i}
                   className="flex flex-wrap justify-between gap-2 py-3 text-sm"

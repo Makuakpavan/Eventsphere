@@ -1,6 +1,10 @@
 -- EventSphere M8: notification outbox + organizer analytics.
 -- Run after tickets.sql and all earlier migrations.
+-- Safe to re-run.
 
+-- =====================================================================
+-- 1. NOTIFICATION OUTBOX (queue table)
+-- =====================================================================
 create table if not exists public.notification_outbox (
  id uuid primary key default gen_random_uuid(),
  user_id uuid not null references auth.users(id) on delete cascade,
@@ -14,26 +18,57 @@ create table if not exists public.notification_outbox (
  created_at timestamptz not null default now(),
  unique(user_id,event_id,notification_type,booking_id)
 );
+
 create index if not exists notification_outbox_pending_idx
  on public.notification_outbox(status,created_at) where status in ('pending','failed');
+
 alter table public.notification_outbox enable row level security;
 -- No client policies: only the server service-role processor can access this queue.
 
+-- FIX: reminders have booking_id = NULL, and NULL never equals NULL in a unique
+-- constraint, so duplicates slipped through. First remove any existing duplicate
+-- reminder rows (keeping the oldest), then add a partial unique index.
+delete from public.notification_outbox a
+using public.notification_outbox b
+where a.booking_id is null
+  and b.booking_id is null
+  and a.user_id = b.user_id
+  and a.event_id = b.event_id
+  and a.notification_type = b.notification_type
+  and (a.created_at, a.id) > (b.created_at, b.id);
+
+create unique index if not exists notification_outbox_reminder_uniq
+ on public.notification_outbox(user_id,event_id,notification_type)
+ where booking_id is null;
+
+-- =====================================================================
+-- 2. BOOKING CONFIRMATION TRIGGER
+-- =====================================================================
 create or replace function public.queue_booking_confirmation_email()
 returns trigger language plpgsql security definer set search_path='' as $$
 begin
- if new.status='confirmed' and old.status is distinct from 'confirmed' then
+ if new.status = 'confirmed'
+    and (tg_op = 'INSERT' or old.status is distinct from 'confirmed') then
   insert into public.notification_outbox(user_id,booking_id,event_id,notification_type)
   values(new.user_id,new.id,new.event_id,'booking_confirmed')
   on conflict do nothing;
  end if;
  return new;
 end; $$;
+
+-- Fires when a booking's status changes to confirmed
 drop trigger if exists queue_booking_confirmation on public.bookings;
 create trigger queue_booking_confirmation after update of status on public.bookings
 for each row execute function public.queue_booking_confirmation_email();
 
--- Run this function hourly using Supabase Cron. It queues one reminder per attendee/event.
+-- Fires when a booking is created already confirmed
+drop trigger if exists queue_booking_confirmation_insert on public.bookings;
+create trigger queue_booking_confirmation_insert after insert on public.bookings
+for each row execute function public.queue_booking_confirmation_email();
+
+-- =====================================================================
+-- 3. EVENT REMINDERS (run hourly with Supabase Cron)
+-- =====================================================================
 create or replace function public.enqueue_event_reminders()
 returns integer language plpgsql security definer set search_path='' as $$
 declare inserted_count integer;
@@ -49,24 +84,44 @@ begin
  get diagnostics inserted_count = row_count;
  return inserted_count;
 end; $$;
+
 revoke all on function public.enqueue_event_reminders() from public,anon,authenticated;
 
+-- =====================================================================
+-- 4. ORGANIZER ANALYTICS
+-- =====================================================================
+-- DROP first because the return columns differ from any older version.
+drop function if exists public.get_organizer_analytics();
+
 create or replace function public.get_organizer_analytics()
-returns table(event_id uuid,event_title text,event_status text,tickets_issued bigint,tickets_checked_in bigint,revenue_minor bigint,currency char(3))
+returns table(
+ event_id uuid,
+ event_title text,
+ event_status text,
+ tickets_issued bigint,
+ tickets_checked_in bigint,
+ revenue_minor bigint,
+ currency char(3)
+)
 language plpgsql security definer set search_path='' as $$
 declare v_role text;
 begin
- select role into v_role from public.profiles where id=auth.uid();
- if v_role not in ('organizer','admin') then raise exception 'Organizer access required'; end if;
+ select p.role into v_role from public.profiles p where p.id=auth.uid();
+ if v_role is null or v_role not in ('organizer','admin') then
+  raise exception 'Organizer access required';
+ end if;
  return query
- select e.id,e.title,e.status,
+ select e.id,
+  e.title::text,
+  e.status::text,
   coalesce((select count(*) from public.issued_tickets it where it.event_id=e.id),0)::bigint,
   coalesce((select count(*) from public.issued_tickets it where it.event_id=e.id and it.status='used'),0)::bigint,
   coalesce((select sum(b.total_minor) from public.bookings b where b.event_id=e.id and b.status='confirmed'),0)::bigint,
-  e.currency
+  e.currency::char(3)
  from public.events e
  where v_role='admin' or e.organizer_id=auth.uid()
  order by e.created_at desc;
 end; $$;
+
 revoke all on function public.get_organizer_analytics() from public,anon;
 grant execute on function public.get_organizer_analytics() to authenticated;

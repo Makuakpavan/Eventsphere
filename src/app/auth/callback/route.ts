@@ -1,6 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import {
+  getPostAuthDestination,
+  safeInternalPath
+} from "@/lib/auth/redirects";
+import {
   isRecentRecoveryTimestamp,
   RECOVERY_COOKIE_NAME,
   RECOVERY_WINDOW_SECONDS
@@ -9,11 +13,19 @@ import {
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
-  const requestedNext = searchParams.get("next");
-  const next = requestedNext === "/reset-password" ? "/reset-password" : "/account";
+  const requestedNext = safeInternalPath(searchParams.get("next"));
+  const providerError = searchParams.get("error");
+  const isRecovery = requestedNext === "/reset-password";
+
+  if (providerError) {
+    const destination = isRecovery
+      ? "/reset-password?error=invalid_recovery_link"
+      : "/login?error=oauth_cancelled";
+    return NextResponse.redirect(new URL(destination, request.url));
+  }
 
   if (!code) {
-    const destination = next === "/reset-password"
+    const destination = isRecovery
       ? "/reset-password?error=invalid_recovery_link"
       : "/login?error=auth_callback_failed";
     return NextResponse.redirect(new URL(destination, request.url));
@@ -22,13 +34,13 @@ export async function GET(request: NextRequest) {
   const supabase = await createClient();
   const { data, error } = await supabase.auth.exchangeCodeForSession(code);
   if (error || !data.user) {
-    const destination = next === "/reset-password"
+    const destination = isRecovery
       ? "/reset-password?error=invalid_recovery_link"
       : "/login?error=auth_callback_failed";
     return NextResponse.redirect(new URL(destination, request.url));
   }
 
-  if (next === "/reset-password") {
+  if (isRecovery) {
     const recoverySentAt = data.user.recovery_sent_at;
     if (!isRecentRecoveryTimestamp(recoverySentAt)) {
       return NextResponse.redirect(
@@ -36,7 +48,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const response = NextResponse.redirect(new URL(next, request.url));
+    const response = NextResponse.redirect(new URL("/reset-password", request.url));
     response.cookies.set(RECOVERY_COOKIE_NAME, recoverySentAt, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
@@ -47,5 +59,10 @@ export async function GET(request: NextRequest) {
     return response;
   }
 
-  return NextResponse.redirect(new URL(next, request.url));
+  const destination = await getPostAuthDestination(
+    supabase,
+    data.user.id,
+    requestedNext
+  );
+  return NextResponse.redirect(new URL(destination, request.url));
 }

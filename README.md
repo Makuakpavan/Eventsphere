@@ -16,10 +16,12 @@ International event discovery and ticketing platform built with Next.js App Rout
 
 1. Install dependencies: `npm install`
 2. Copy `.env.example` to `.env.local` and add your Supabase project URL and publishable/anon key.
-3. In Supabase SQL Editor, run `supabase/schema.sql`, `supabase/seed.sql`, then `supabase/auth.sql`.
-4. In Supabase Authentication → URL Configuration, set your Site URL to your local app URL (for example `http://localhost:3000`) and add `http://localhost:3000/auth/callback` to Redirect URLs. Add your production domain callback before deployment.
-5. To enable Google sign-in, configure the Google provider in Supabase Authentication → Providers and add the provider credentials and authorized redirect URI shown by Supabase.
-6. Start the app: `npm run dev`.
+3. In Supabase SQL Editor, run the migrations in this order:
+   `schema.sql` → `seed.sql` → `auth.sql` → `organizer.sql` → `ticketing.sql` → `payments.sql` → `tickets.sql` → `notifications_analytics.sql` → `admin.sql` → `organizer_applications.sql` → `push_notifications.sql` → `finalize.sql` → `email_delivery.sql`.
+4. In Supabase Authentication → URL Configuration, set your Site URL to your local app URL (for example `http://localhost:3000`) and add `http://localhost:3000/auth/callback` to Redirect URLs. Add the exact production `/auth/callback` URL before deployment.
+5. To enable Google sign-in, create a Google Cloud OAuth client, add Supabase's callback URL (`https://YOUR_PROJECT_REF.supabase.co/auth/v1/callback`) as an authorized redirect URI, then enable the Google provider in Supabase Authentication → Providers with the client ID and secret. Users are created as attendees and redirected to their role dashboard after sign-in.
+6. Promote the first administrator and configure payment/email providers using the milestone sections below.
+7. Start the app: `npm run dev`.
 
 ## Organizer access
 
@@ -121,24 +123,40 @@ Email delivery is not enabled in this milestone because sending transactional em
 ## Milestone 8 — Email notifications and organizer analytics
 
 ### Database
-Run `supabase/notifications_analytics.sql` after `supabase/tickets.sql` and the earlier migrations.
+Run `supabase/notifications_analytics.sql` after `supabase/tickets.sql` and the earlier migrations. Then run `supabase/finalize.sql` after `payments.sql`, `admin.sql` and `organizer_applications.sql` to add the expanded notification types and triggers.
+
+Finally run `supabase/email_delivery.sql`. It grants the reminder RPC to `service_role`, adds the organizer new-booking email, deduplicates welcome emails, and adds the delivery queue index. It is safe to run more than once. Skipping it means reminder emails are never queued and organizers are not emailed about new bookings.
 
 ### Resend email setup
 1. Create a Resend account and verify a sending domain.
-2. Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in your deployment environment.
-3. Set `NEXT_PUBLIC_SITE_URL` to your real application URL.
-4. Generate a long random `CRON_SECRET` and store it as an environment variable.
+2. Add the domain's SPF/DKIM records in your DNS provider. Resend cannot deliver at scale from an unverified domain.
+3. Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in your deployment environment. `RESEND_FROM_EMAIL` must use the verified domain, for example `EventSphere <tickets@your-domain.com>`.
+4. Set `NEXT_PUBLIC_SITE_URL` to your real application URL.
+5. Generate a long random `CRON_SECRET` and store it as an environment variable.
+6. Optionally tune `EMAIL_BATCH_LIMIT` (default `200`, capped at `1000`), `EMAIL_REQUEST_INTERVAL_MS` (default `200`), `EMAIL_MAX_ATTEMPTS` (default `5`) and `EMAIL_PREPARE_CONCURRENCY` (default `8`).
 
-The booking-confirmation outbox row is created automatically when a booking becomes confirmed. Event reminders are queued for attendees with valid tickets approximately 24 hours before the event. The outbox is retryable and capped at five attempts.
+Environment values must not contain leading or trailing whitespace. A stray space before `RESEND_API_KEY` or `SUPABASE_SERVICE_ROLE_KEY` makes provider authentication fail even though the secret itself is correct.
+
+For staging or local E2E runs you may point `RESEND_API_BASE_URL` at a mock Resend-compatible server. Leave it empty in production so requests go to `https://api.resend.com`.
+
+The outbox covers welcome emails, organizer application submitted/approved/rejected updates, free and paid booking confirmations, organizer new-booking notices, booking cancellations, event cancellations, and event reminders. Triggers queue rows automatically; the worker retries failed rows up to `EMAIL_MAX_ATTEMPTS` times.
+
+### Bulk delivery
+The processor sends through Resend's batch endpoint in groups of up to 100 emails per API call. This allows an event cancellation or reminder run to reach hundreds of attendees without one HTTP request per email. If Resend rejects a batch because one recipient is invalid (`400`/`422`), the worker falls back to individual sends so one bad address does not block the rest.
+
+Every request sends the required Resend `User-Agent` header and uses an `Idempotency-Key` derived from the outbox row (single sends) or the batch contents so retries after a timeout do not duplicate mail. Requests are paced with `EMAIL_REQUEST_INTERVAL_MS` to stay under Resend's default 10 requests/second team limit. `429`, `5xx` and network failures are retried with backoff; `Retry-After` is respected. Rate-limit and idempotency failures are returned to the queue without consuming an attempt, while repeated `5xx`/network failures eventually move to `failed` for manual review. `401`/`403` responses halt the run and leave rows pending until the API key or sender domain is fixed.
+
+### Diagnosing delivery
+Inspect `notification_outbox` in Supabase. `status = 'sent'` means Resend returned a message id, not that the recipient opened it. `status = 'failed'` rows retain `last_error` and stop retrying after the attempt limit. The cron response reports `sent`, `failed`, `retried`, `remaining`, and any `reminderWarning` (for example a missing RPC grant).
 
 ### Schedule the notification processor
-Call `POST https://YOUR_DOMAIN/api/cron/notifications` hourly with header `Authorization: Bearer YOUR_CRON_SECRET`. Use a trusted scheduler such as Vercel Cron or Supabase Cron with a secure secret. Never expose the cron secret in client-side code. The route processes up to 30 queued emails per run.
+Call `POST` or `GET https://YOUR_DOMAIN/api/cron/notifications` with header `Authorization: Bearer YOUR_CRON_SECRET`. Run it every 5 minutes so large queues drain quickly; hourly is sufficient only for low volume. Use a trusted scheduler such as Vercel Cron or Supabase Cron with a secure secret. Never expose the cron secret in client-side code.
 
 ### Organizer analytics
 Visit `/organizer/analytics` or use the View analytics link on the organizer dashboard. Metrics include issued tickets, check-ins, and confirmed booking revenue. Revenue is displayed as one total only when all events share the same currency; otherwise the summary reports the number of currencies and the event rows show each event's currency separately.
 
 ### Important
-Email sending requires a verified sender domain and valid Resend credentials. The project does not claim emails were delivered until Resend accepts the send request. Monitor the notification outbox for failed attempts. The ZIP was packaged and integrity-checked; dependency installation, TypeScript checking, and production build have not been run here.
+Email sending requires a verified sender domain and a valid Resend API key. `status = 'sent'` means Resend accepted the message, not that it was delivered or opened. Monitor the notification outbox for `failed` rows and `last_error`. The worker code includes unit tests (`npm test`), and the repository's `npm run typecheck`, `npm run lint`, `npm run build` and the mock-provider delivery scenarios (batch success, 429 retry, 422 single-send fallback) were executed successfully. Real Resend delivery remains blocked until `RESEND_API_KEY` is set and `RESEND_FROM_EMAIL` uses a verified domain.
 
 
 ## Milestone 9 — Admin dashboard and platform management
@@ -250,3 +268,6 @@ For production delivery, configure a custom SMTP provider in Supabase Dashboard 
 6. Confirm normal registration and login still work. Supabase's dashboard logs can help diagnose delivery/configuration failures; do not log recovery URLs, tokens, sessions, or passwords.
 
 For deployment, set `NEXT_PUBLIC_SITE_URL` to the canonical HTTPS app origin and add the exact production callback URL in Supabase Redirect URLs. Use production SMTP with a verified sender/domain and ensure the published logo is reachable at `https://YOUR_PRODUCTION_DOMAIN/eventsphere-logo.svg`.
+
+
+continue from resend so as to be able to send enough emails

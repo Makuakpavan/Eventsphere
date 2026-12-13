@@ -82,8 +82,14 @@ export default async function AccountPage() {
 )}
 
             <Link
-              href="/events"
+              href="/attendee/dashboard"
               className="rounded-full bg-[#6d35e8] px-6 py-3 text-sm font-bold text-white"
+            >
+              My dashboard
+            </Link>
+            <Link
+              href="/events"
+              className="rounded-full border border-[#e8e5ed] px-6 py-3 text-sm font-bold"
             >
               Discover events
             </Link>
@@ -99,6 +105,14 @@ export default async function AccountPage() {
                 className="rounded-full border border-[#e8e5ed] px-6 py-3 text-sm font-bold"
               >
                 Organizer dashboard
+              </Link>
+            )}
+            {profile?.role === "admin" && (
+              <Link
+                href="/admin"
+                className="rounded-full border border-[#e8e5ed] px-6 py-3 text-sm font-bold"
+              >
+                Admin dashboard
               </Link>
             )}
             <form action={signOut}>

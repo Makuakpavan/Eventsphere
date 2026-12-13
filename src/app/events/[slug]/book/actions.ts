@@ -10,5 +10,11 @@ export async function createBookingAction(formData:FormData){
  if(items.length>10) redirect(`/events/${slug}/book?error=Too+many+ticket+types`);
  const {data,error}=await supabase.rpc('reserve_event_tickets',{p_event_id:eventId,p_items:items});
  if(error) redirect(`/events/${slug}/book?error=${encodeURIComponent(error.message)}`);
+ const {data:booking}=await supabase.from('bookings').select('total_minor').eq('id',data).eq('user_id',user.id).maybeSingle();
+ if(booking && Number(booking.total_minor)===0){
+  const {error:confirmError}=await supabase.rpc('confirm_free_booking',{p_booking_id:data});
+  if(confirmError) redirect(`/bookings/${data}?error=${encodeURIComponent(confirmError.message)}`);
+  redirect(`/bookings/${data}?free=1`);
+ }
  redirect(`/bookings/${data}`);
 }

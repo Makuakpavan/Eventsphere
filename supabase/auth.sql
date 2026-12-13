@@ -76,3 +76,9 @@ on conflict (id) do nothing;
 -- Role promotion is an administrative database operation, not a public API.
 -- Example (run only for a verified organizer):
 -- update public.profiles set role = 'organizer' where id = '<AUTH_USER_UUID>';
+
+-- SELECT
+--     table_schema,
+--     table_name
+-- FROM information_schema.tables
+-- WHERE table_name = 'profiles';
